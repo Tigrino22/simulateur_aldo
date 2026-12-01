@@ -10,6 +10,17 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     steps:
+      - name: Secrets présents ?
+        env:
+          H: ${{ secrets.VPS_HOST }}
+          U: ${{ secrets.VPS_USER }}
+          K: ${{ secrets.VPS_SSH_KEY }}
+          P: ${{ secrets.VPS_PORT }}
+        run: |
+          [ -n "$H" ] && echo "VPS_HOST : présent" || echo "VPS_HOST : ABSENT"
+          [ -n "$U" ] && echo "VPS_USER : présent" || echo "VPS_USER : ABSENT"
+          [ -n "$K" ] && echo "VPS_SSH_KEY : présent" || echo "VPS_SSH_KEY : ABSENT"
+          [ -n "$P" ] && echo "VPS_PORT : présent" || echo "VPS_PORT : absent (22 par défaut)"
       - name: Inventaire du serveur
         uses: appleboy/ssh-action@v1.2.0
         with:
