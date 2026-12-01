@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Installation de Genesis sur un VPS Ubuntu/Debian, en une commande :
-#   curl -fsSL https://raw.githubusercontent.com/Tigrino22/simulateur_aldo/main/deploy/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Tigrino22/simulateur_aldo/HEAD/deploy/install.sh | sudo bash
 # Relancer la même commande met le jeu à jour (les mondes sont conservés).
 set -euo pipefail
 
 REPO="https://github.com/Tigrino22/simulateur_aldo.git"
-BRANCH="${BRANCH:-main}"
+# Par défaut : la branche principale du dépôt GitHub.
+BRANCH="${BRANCH:-}"
 DIR="${DIR:-/opt/genesis}"
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -22,13 +23,17 @@ if ! docker compose version >/dev/null 2>&1; then
 fi
 command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y git)
 
-echo "==> Récupération du code ($BRANCH)"
-if [ -d "$DIR/.git" ]; then
-  git -C "$DIR" fetch origin "$BRANCH"
-  git -C "$DIR" checkout -B "$BRANCH" "origin/$BRANCH"
-else
-  git clone -b "$BRANCH" "$REPO" "$DIR"
+echo "==> Récupération du code"
+if [ ! -d "$DIR/.git" ]; then
+  git clone "$REPO" "$DIR"
 fi
+git -C "$DIR" remote set-head origin --auto >/dev/null
+if [ -z "$BRANCH" ]; then
+  BRANCH="$(git -C "$DIR" symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||')"
+fi
+git -C "$DIR" fetch origin "$BRANCH"
+git -C "$DIR" checkout -B "$BRANCH" "origin/$BRANCH"
+echo "    branche : $BRANCH ($(git -C "$DIR" log -1 --format=%h))"
 cd "$DIR"
 
 if [ ! -f .env ]; then

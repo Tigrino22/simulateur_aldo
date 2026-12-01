@@ -38,13 +38,13 @@ Un tick vaut environ une semaine de jeu (48 ticks par an). Vitesse ×1 = 8 ticks
 Une seule commande, en SSH (Termius sur iPhone fonctionne très bien) :
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Tigrino22/simulateur_aldo/main/deploy/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Tigrino22/simulateur_aldo/HEAD/deploy/install.sh | sudo bash
 ```
 
 Avec un nom de domaine pointant vers le VPS (HTTPS automatique) :
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Tigrino22/simulateur_aldo/main/deploy/install.sh | sudo DOMAIN=genesis.mondomaine.fr bash
+curl -fsSL https://raw.githubusercontent.com/Tigrino22/simulateur_aldo/HEAD/deploy/install.sh | sudo DOMAIN=genesis.mondomaine.fr bash
 ```
 
 Le script installe Docker si besoin, récupère le code dans `/opt/genesis`, construit et démarre le jeu. Relancer la même commande **met à jour** le jeu sans perdre les mondes (ils sont dans `/opt/genesis/data`).
