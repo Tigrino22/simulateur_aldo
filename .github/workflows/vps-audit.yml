@@ -1,0 +1,43 @@
+name: Analyse du VPS (lecture seule)
+# Ne modifie rien sur le serveur : liste seulement ce qui y tourne.
+on:
+  push:
+    branches: [claude/project-thread-e7jx4i]
+    paths: [.github/workflows/vps-audit.yml]
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inventaire du serveur
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          command_timeout: 5m
+          script: |
+            S=""; [ "$(id -u)" -ne 0 ] && S="sudo -n"
+            sec() { echo; echo "===== $1 ====="; }
+            sec "SYSTÈME"; uname -a; cat /etc/os-release | head -4; uptime
+            sec "CPU / RAM / DISQUE"; nproc; free -h; df -h -x tmpfs -x devtmpfs -x overlay
+            sec "PORTS EN ÉCOUTE"; $S ss -tlnp 2>/dev/null || $S netstat -tlnp
+            sec "DOCKER"; $S docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>&1
+            $S docker compose ls 2>&1
+            $S docker network ls 2>&1
+            $S docker volume ls 2>&1 | head -30
+            sec "SERVICES SYSTEMD ACTIFS"; systemctl list-units --type=service --state=running --no-pager --no-legend | awk '{print $1}'
+            sec "TIMERS"; systemctl list-timers --all --no-pager | head -30
+            sec "CRONTABS"; $S crontab -l 2>&1; for u in $(cut -d: -f1 /etc/passwd); do c=$($S crontab -l -u "$u" 2>/dev/null); [ -n "$c" ] && echo "--- $u" && echo "$c"; done; ls -la /etc/cron.d 2>&1
+            sec "PROXY WEB (domaines et redirections)"
+            for f in /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf; do [ -f "$f" ] && echo "--- $f" && $S grep -nE 'server_name|listen|proxy_pass|root ' "$f"; done 2>/dev/null
+            for f in /etc/caddy/Caddyfile $(find / -maxdepth 4 -name Caddyfile -not -path '/proc/*' 2>/dev/null); do [ -f "$f" ] && echo "--- $f" && $S grep -vE '^\s*#' "$f" | grep -vE 'password|token|secret|key' ; done 2>/dev/null
+            ls /etc/apache2/sites-enabled 2>/dev/null
+            sec "DOSSIERS D'APPLICATIONS"; ls -la /opt /srv /var/www 2>/dev/null; ls -la ~ 2>/dev/null
+            sec "PROJETS DOCKER COMPOSE"; $S find / -maxdepth 4 \( -name 'docker-compose*.yml' -o -name 'compose*.yml' \) -not -path '/proc/*' -not -path '*/node_modules/*' 2>/dev/null
+            sec "SCRIPTS DE MISE À JOUR"; $S find / -maxdepth 4 -type f \( -iname '*update*' -o -iname '*deploy*' -o -iname '*maj*' \) \( -name '*.sh' -o -name '*.service' -o -name '*.timer' \) -not -path '/proc/*' -not -path '/usr/*' -not -path '/snap/*' -not -path '*/node_modules/*' 2>/dev/null
+            sec "DÉPÔTS GIT"; $S find / -maxdepth 4 -type d -name .git -not -path '/proc/*' -not -path '/usr/*' 2>/dev/null | while read g; do d=$(dirname "$g"); echo "--- $d : $($S git -C "$d" remote get-url origin 2>/dev/null) [$($S git -C "$d" branch --show-current 2>/dev/null)]"; done
+            sec "PARE-FEU"; $S ufw status 2>&1 | head -20
+            echo; echo "Fin de l'analyse (aucune modification)."

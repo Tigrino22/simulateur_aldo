@@ -1,13 +1,12 @@
 name: Déploiement sur le VPS
-# À chaque mise à jour de la branche main, le VPS récupère le code et redémarre le jeu.
+# Lancement MANUEL uniquement pour l'instant : un autre jeu tourne déjà sur le VPS,
+# l'installation doit d'abord être adaptée pour cohabiter avec lui.
 # Secrets à créer dans GitHub (Settings > Secrets and variables > Actions) :
 #   VPS_HOST    adresse IP ou nom du VPS
 #   VPS_USER    utilisateur SSH (root, ou un utilisateur avec sudo sans mot de passe)
 #   VPS_SSH_KEY clé privée SSH dédiée au déploiement
 #   VPS_PORT    (facultatif) port SSH, 22 par défaut
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
