@@ -1,0 +1,5 @@
+# SITE_ADDRESS = ton nom de domaine (HTTPS automatique) ou « :80 » pour un accès par l'IP.
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+	reverse_proxy genesis:8080
+}
