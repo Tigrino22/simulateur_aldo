@@ -1,0 +1,37 @@
+name: Déploiement sur le VPS
+# À chaque mise à jour de la branche main, le VPS récupère le code et redémarre le jeu.
+# Secrets à créer dans GitHub (Settings > Secrets and variables > Actions) :
+#   VPS_HOST    adresse IP ou nom du VPS
+#   VPS_USER    utilisateur SSH (root, ou un utilisateur avec sudo sans mot de passe)
+#   VPS_SSH_KEY clé privée SSH dédiée au déploiement
+#   VPS_PORT    (facultatif) port SSH, 22 par défaut
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HAS_VPS: ${{ secrets.VPS_HOST != '' }}
+    steps:
+      - name: Vérifier les secrets
+        if: env.HAS_VPS != 'true'
+        run: echo "::warning::Secrets VPS_* absents, déploiement ignoré."
+      - name: Mettre à jour et redémarrer le jeu
+        if: env.HAS_VPS == 'true'
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          command_timeout: 30m
+          script: |
+            curl -fsSL https://raw.githubusercontent.com/Tigrino22/simulateur_aldo/main/deploy/install.sh -o /tmp/genesis-install.sh
+            sudo BRANCH=main bash /tmp/genesis-install.sh

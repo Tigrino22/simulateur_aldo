@@ -42,7 +42,8 @@ impl World {
     }
 
     /// Entités : type 1, tick u32, nb humains u32, nb animaux u32, puis
-    /// humains (id u32, x u16, y u16, peau u8, drapeaux u8, village u16)
+    /// humains (id u32, x u16, y u16, peau u8, drapeaux u8, cheveux u8,
+    /// teinte des habits u8 (255 = nomade), village u16)
     /// et animaux (id u32, x u16, y u16, espèce u16, couleur u8, taille u8).
     pub fn entities_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(13 + (self.humans.len() + self.animals.len()) * 14);
@@ -53,6 +54,13 @@ impl World {
         let chiefs: std::collections::HashSet<u32> = self.villages.iter().filter_map(|v| v.chief).collect();
         let vindex: std::collections::HashMap<u32, u16> =
             self.villages.iter().enumerate().map(|(i, v)| (v.id, i as u16)).collect();
+        // Les habits prennent la couleur de la culture du village.
+        let chue: std::collections::HashMap<u32, f32> = self.cultures.iter().map(|c| (c.id, c.hue)).collect();
+        let cloth: std::collections::HashMap<u32, u8> = self
+            .villages
+            .iter()
+            .map(|v| (v.id, v.culture.and_then(|c| chue.get(&c)).map(|h| (h * 254.0) as u8).unwrap_or(255)))
+            .collect();
         for h in &self.humans {
             out.extend_from_slice(&h.id.to_le_bytes());
             out.extend_from_slice(&((h.x * 32.0) as u16).to_le_bytes());
@@ -74,7 +82,12 @@ impl World {
             if !h.genome.human_traits().is_empty() {
                 f |= 16;
             }
+            if h.years() >= 55 {
+                f |= 32;
+            }
             out.push(f);
+            out.push((h.genome.get(genome::HAIR) * 255.0) as u8);
+            out.push(h.village.and_then(|v| cloth.get(&v).copied()).unwrap_or(255));
             let v = h.village.and_then(|v| vindex.get(&v).copied()).unwrap_or(u16::MAX);
             out.extend_from_slice(&v.to_le_bytes());
         }

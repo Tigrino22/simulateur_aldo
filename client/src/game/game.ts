@@ -1,5 +1,6 @@
 import { Application, Container, Graphics, Particle, ParticleContainer, Sprite, Text, Texture } from 'pixi.js';
 import { api, esc, timeAgo, type GameEvent, type Snapshot } from '../api';
+import { SpriteAtlas } from './sprites';
 import { paintSnow, paintVegetation, parseMap, renderTerrain, renderWaterGlints, type MapData } from './terrain';
 
 type Tool = 'inspect' | 'spawn' | 'herbivores' | 'predators' | 'bless' | 'meteor';
@@ -28,6 +29,10 @@ interface Ent {
   x1: number;
   y1: number;
   seen: number;
+  /** Variante de sprite (sans l'image d'animation). */
+  look: number;
+  sc: number;
+  moving: boolean;
 }
 
 interface VillageInfo {
@@ -84,43 +89,7 @@ function hsl(h: number, s: number, l: number): number {
 }
 
 const hex = (c: number) => '#' + c.toString(16).padStart(6, '0');
-// Les particules de PixiJS attendent la couleur en ordre bleu-vert-rouge.
-const bgr = (c: number) => ((c & 0xff) << 16) | (c & 0xff00) | ((c >> 16) & 0xff);
 
-function skinColor(v: number): number {
-  const a = [246, 222, 196];
-  const b = [70, 44, 30];
-  const t = v / 255;
-  return (Math.round(a[0] + (b[0] - a[0]) * t) << 16) | (Math.round(a[1] + (b[1] - a[1]) * t) << 8) | Math.round(a[2] + (b[2] - a[2]) * t);
-}
-
-function dotTexture(size: number, ring: string): Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d')!;
-  g.beginPath();
-  g.arc(size / 2, size / 2, size / 2 - 1.5, 0, Math.PI * 2);
-  g.fillStyle = '#fff';
-  g.fill();
-  g.lineWidth = 1.6;
-  g.strokeStyle = ring;
-  g.stroke();
-  return Texture.from(c);
-}
-
-function animalTexture(size: number): Texture {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  const g = c.getContext('2d')!;
-  g.beginPath();
-  g.ellipse(size / 2, size / 2, size / 2 - 1.5, size / 2.8, 0, 0, Math.PI * 2);
-  g.fillStyle = '#fff';
-  g.fill();
-  g.lineWidth = 1.2;
-  g.strokeStyle = 'rgba(30,20,10,0.75)';
-  g.stroke();
-  return Texture.from(c);
-}
 
 export class Game {
   private root: HTMLElement;
@@ -143,8 +112,9 @@ export class Game {
   private marks = new Graphics();
   private humansPC!: ParticleContainer;
   private animalsPC!: ParticleContainer;
-  private humanTex!: Texture;
-  private animalTex!: Texture;
+  private atlas!: SpriteAtlas;
+  private animPhase = 0;
+  private animAt = 0;
   private humans = new Map<number, Ent>();
   private animals = new Map<number, Ent>();
   private humanFlags = new Map<number, number>();
@@ -181,10 +151,10 @@ export class Game {
     const host = this.root.querySelector<HTMLDivElement>('#stage')!;
     await this.app.init({ resizeTo: host, background: '#0d1a2b', antialias: true, autoDensity: true, resolution: Math.min(window.devicePixelRatio || 1, 2) });
     host.appendChild(this.app.canvas);
-    this.humanTex = dotTexture(16, 'rgba(25,15,8,0.85)');
-    this.animalTex = animalTexture(16);
-    this.humansPC = new ParticleContainer({ dynamicProperties: { position: true, color: true, vertex: true } });
-    this.animalsPC = new ParticleContainer({ dynamicProperties: { position: true, color: true, vertex: true } });
+    this.atlas = new SpriteAtlas();
+    const dyn = { position: true, color: false, vertex: true, uvs: true, rotation: false };
+    this.humansPC = new ParticleContainer({ texture: this.atlas.base, dynamicProperties: dyn });
+    this.animalsPC = new ParticleContainer({ texture: this.atlas.base, dynamicProperties: dyn });
     this.app.stage.addChild(this.world);
     await this.loadMap();
     this.app.ticker.add(() => this.frame());
@@ -529,6 +499,14 @@ export class Game {
     }
   }
 
+  private humanTexture(look: number, frame: number) {
+    const skin = look & 0xff;
+    const hair = (look >> 8) & 0xff;
+    const cloth = (look >> 16) & 0xff;
+    const flags = (look >>> 24) & 0xff;
+    return this.atlas.humanFrame(skin, hair, cloth, (flags & 1) !== 0, (flags & 32) !== 0, frame);
+  }
+
   private onEntities(buf: ArrayBuffer) {
     const dv = new DataView(buf);
     const nh = dv.getUint32(5, true);
@@ -538,20 +516,25 @@ export class Game {
     const stamp = performance.now();
     this.lastEntityAt = stamp;
     this.humanFlags.clear();
+    // Un personnage mesure environ une tuile et demie.
+    const base = (S * 1.5) / 16;
     for (let i = 0; i < nh; i++) {
       const id = dv.getUint32(o, true);
       const x = (dv.getUint16(o + 4, true) / 32) * S;
       const y = (dv.getUint16(o + 6, true) / 32) * S;
       const skin = dv.getUint8(o + 8);
       const flags = dv.getUint8(o + 9);
-      o += 12;
+      const hair = dv.getUint8(o + 10);
+      const cloth = dv.getUint8(o + 11);
+      o += 14;
       this.humanFlags.set(id, flags);
+      const look = (skin | (hair << 8) | (cloth << 16) | ((flags & 33) << 24)) >>> 0;
+      const sc = flags & 2 ? base * 0.65 : base;
       let e = this.humans.get(id);
-      const sc = (flags & 2 ? 0.13 : 0.2) * (this.S / 3);
       if (!e) {
-        const p = new Particle({ texture: this.humanTex, x, y, anchorX: 0.5, anchorY: 0.5, scaleX: sc, scaleY: sc, tint: bgr(skinColor(skin)) });
+        const p = new Particle({ texture: this.humanTexture(look, 0), x, y, anchorX: 0.5, anchorY: 0.9, scaleX: sc, scaleY: sc });
         this.humansPC.addParticle(p);
-        e = { p, x0: x, y0: y, x1: x, y1: y, seen: stamp };
+        e = { p, x0: x, y0: y, x1: x, y1: y, seen: stamp, look, sc, moving: false };
         this.humans.set(id, e);
       } else {
         e.x0 = e.p.x;
@@ -559,8 +542,16 @@ export class Game {
         e.x1 = x;
         e.y1 = y;
         e.seen = stamp;
-        e.p.scaleX = e.p.scaleY = sc;
+        if (e.look !== look) {
+          e.look = look;
+          e.p.texture = this.humanTexture(look, 0);
+        }
+        e.sc = sc;
       }
+      e.moving = Math.abs(e.x1 - e.x0) + Math.abs(e.y1 - e.y0) > S * 0.05;
+      const dir = e.x1 < e.x0 - 0.01 ? -1 : e.x1 > e.x0 + 0.01 ? 1 : Math.sign(e.p.scaleX) || 1;
+      e.p.scaleX = dir * sc;
+      e.p.scaleY = sc;
     }
     for (const [id, e] of this.humans) {
       if (e.seen !== stamp) {
@@ -573,20 +564,17 @@ export class Game {
       const x = (dv.getUint16(o + 4, true) / 32) * S;
       const y = (dv.getUint16(o + 6, true) / 32) * S;
       const sp = dv.getUint16(o + 8, true);
-      const col = dv.getUint8(o + 10);
       const sz = dv.getUint8(o + 11);
       o += 12;
-      let e = this.animals.get(id);
       const carn = (sz & 0x80) !== 0;
       const size = (sz & 0x7f) / 127;
-      const sc = (0.12 + size * 0.14) * (this.S / 3);
+      const sc = base * (carn ? 0.5 + size * 0.4 : 0.38 + size * 0.35);
+      const look = (sp << 1) | (carn ? 1 : 0);
+      let e = this.animals.get(id);
       if (!e) {
-        // Pelages terreux : fauves et bruns pour les herbivores, gris sombres pour les prédateurs.
-        const hue = 0.04 + (col / 255) * 0.08 + (sp % 5) * 0.008;
-        const tint = bgr(carn ? hsl(hue, 0.18, 0.3 + (col / 255) * 0.12) : hsl(hue, 0.5, 0.42 + (sp % 3) * 0.08));
-        const p = new Particle({ texture: this.animalTex, x, y, anchorX: 0.5, anchorY: 0.5, scaleX: sc, scaleY: sc, tint });
+        const p = new Particle({ texture: this.atlas.animalFrame(sp, carn, 0), x, y, anchorX: 0.5, anchorY: 0.85, scaleX: sc, scaleY: sc });
         this.animalsPC.addParticle(p);
-        e = { p, x0: x, y0: y, x1: x, y1: y, seen: stamp };
+        e = { p, x0: x, y0: y, x1: x, y1: y, seen: stamp, look, sc, moving: false };
         this.animals.set(id, e);
       } else {
         e.x0 = e.p.x;
@@ -594,9 +582,16 @@ export class Game {
         e.x1 = x;
         e.y1 = y;
         e.seen = stamp;
+        if (e.look !== look) {
+          e.look = look;
+          e.p.texture = this.atlas.animalFrame(sp, carn, 0);
+        }
       }
-      // Les animaux regardent dans le sens de la marche.
-      if (e.x1 !== e.x0) e.p.scaleX = Math.sign(e.x1 - e.x0) * sc;
+      e.moving = Math.abs(e.x1 - e.x0) + Math.abs(e.y1 - e.y0) > S * 0.05;
+      // Les animaux regardent dans le sens de la marche (dessinés tournés vers la droite).
+      const dir = e.x1 < e.x0 - 0.01 ? -1 : e.x1 > e.x0 + 0.01 ? 1 : Math.sign(e.p.scaleX) || 1;
+      e.p.scaleX = dir * sc;
+      e.p.scaleY = sc;
     }
     for (const [id, e] of this.animals) {
       if (e.seen !== stamp) {
@@ -766,13 +761,21 @@ export class Game {
     if (!this.map) return;
     const now = performance.now();
     const k = Math.min(1, (now - this.lastEntityAt) / 210);
-    for (const e of this.humans.values()) {
-      e.p.x = e.x0 + (e.x1 - e.x0) * k;
-      e.p.y = e.y0 + (e.y1 - e.y0) * k;
+    // Animation de marche : deux images, en alternance.
+    const flip = now - this.animAt > 180;
+    if (flip) {
+      this.animAt = now;
+      this.animPhase ^= 1;
     }
-    for (const e of this.animals.values()) {
+    for (const [id, e] of this.humans) {
       e.p.x = e.x0 + (e.x1 - e.x0) * k;
       e.p.y = e.y0 + (e.y1 - e.y0) * k;
+      if (flip) e.p.texture = this.humanTexture(e.look, e.moving && k < 1 ? this.animPhase ^ (id & 1) : 0);
+    }
+    for (const [id, e] of this.animals) {
+      e.p.x = e.x0 + (e.x1 - e.x0) * k;
+      e.p.y = e.y0 + (e.y1 - e.y0) * k;
+      if (flip) e.p.texture = this.atlas.animalFrame(e.look >> 1, (e.look & 1) === 1, e.moving && k < 1 ? this.animPhase ^ (id & 1) : 0);
     }
     // Les humains rapetissent moins quand on dézoome, pour rester visibles.
     const z = this.world.scale.x;
@@ -791,14 +794,20 @@ export class Game {
     for (const [id, f] of this.humanFlags) {
       if (f & 8) {
         const e = this.humans.get(id);
-        if (e) this.marks.circle(e.p.x, e.p.y - S * 0.6, S * 0.22).fill(0xffd34d);
+        if (e) {
+          // Petite couronne au-dessus de la tête du chef.
+          const cx = e.p.x;
+          const cy = e.p.y - e.sc * 15.5;
+          const w = e.sc * 3;
+          this.marks.poly([cx - w, cy, cx - w, cy - w, cx - w / 2, cy - w / 2, cx, cy - w * 1.2, cx + w / 2, cy - w / 2, cx + w, cy - w, cx + w, cy]).fill(0xffd34d).stroke({ color: 0x5a3a08, width: e.sc * 0.6 });
+        }
       }
     }
     if (this.selected?.kind === 'human') {
       const e = this.humans.get(this.selected.id);
       if (e) {
         const pulse = 1 + Math.sin(now / 200) * 0.15;
-        this.marks.circle(e.p.x, e.p.y, S * 1.1 * pulse).stroke({ color: 0xffffff, width: 1.2, alpha: 0.9 });
+        this.marks.ellipse(e.p.x, e.p.y, S * 0.9 * pulse, S * 0.45 * pulse).stroke({ color: 0xffffff, width: 1, alpha: 0.9 });
         if (this.followId === this.selected.id) this.centerOn(e.p.x / S, e.p.y / S);
       }
     }
